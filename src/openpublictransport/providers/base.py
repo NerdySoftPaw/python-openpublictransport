@@ -35,6 +35,10 @@ class BaseProvider(ABC):
         self.api_key = api_key
         self.api_key_secondary = api_key_secondary
         self.custom_url = custom_url
+        # Preferred language for texts the API can localize (notices, hints),
+        # as an ISO 639-1 code such as "en". None keeps the provider default.
+        # Set by get_provider(); providers that cannot localize ignore it.
+        self.language: Optional[str] = None
 
     async def _request(
         self,

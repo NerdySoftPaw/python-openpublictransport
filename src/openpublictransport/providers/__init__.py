@@ -138,18 +138,26 @@ def get_provider(
     api_key: Optional[str] = None,
     api_key_secondary: Optional[str] = None,
     custom_url: Optional[str] = None,
+    language: Optional[str] = None,
 ) -> Optional[BaseProvider]:
-    """Get a provider instance by ID."""
+    """Get a provider instance by ID.
+
+    ``language`` (ISO 639-1, e.g. "en") asks providers that can localize
+    notices to do so. It is set as an attribute rather than passed to the
+    constructor, so providers with their own ``__init__`` need no change.
+    """
     if provider_id is None:
         return None
     provider_class = _PROVIDER_REGISTRY.get(provider_id)
     if provider_class:
-        return provider_class(
+        instance = provider_class(
             session,
             api_key=api_key,
             api_key_secondary=api_key_secondary,
             custom_url=custom_url,
         )
+        instance.language = language
+        return instance
     return None
 
 

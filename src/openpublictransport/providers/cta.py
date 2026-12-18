@@ -8,7 +8,11 @@ Departures come from CTA's own real-time APIs, which use separate keys:
   https://www.transitchicago.com/developers/bustracker/
 
 Stop search needs no key: it uses the Transitous geocoder (which carries
-CTA's GTFS stop ids) and keeps only CTA stops. Per CTA's docs, stop ids
+CTA's GTFS stop ids) and keeps only CTA stops. CTA gives both sides of a
+street the same stop name, and the geocoder returns only one of them, so
+each hit is expanded with the same-named stops around it and labelled with
+the direction and stop id from the GTFS description (issue #118). A bare
+number is looked up directly as a stop id. Per CTA's docs, stop ids
 0–29999 are bus stops, 30000–39999 'L' platforms and 40000–49999 'L'
 parent stations. Ids are encoded as ``train:<id>`` or ``bus:<id>``.
 
@@ -73,6 +77,13 @@ BUS_DYN_HIDDEN = {16, 17}  # invalidated trips: "should not be shown to the publ
 BUS_AUTH_ERRORS = ("invalid api access key", "no api access key")
 BUS_QUOTA_ERRORS = ("transaction limit",)
 BUS_EMPTY_ERRORS = ("no arrival times", "no service scheduled", "no data found")
+
+# Same-named stops on the other side of the street are a few dozen metres
+# apart; ~250 m in each direction catches them without pulling in the next
+# intersection's stops of the same name.
+SIBLING_RADIUS_DEG = 0.0025
+# Geocoder hits that get the sibling lookup (one extra request each).
+MAX_SIBLING_LOOKUPS = 3
 
 MAX_TRAIN_RESULTS = 50
 MAX_BUS_RESULTS = 30
@@ -174,38 +185,116 @@ class CTAProvider(BaseProvider):
         return [loc for loc in data if isinstance(loc, dict)]
 
     @staticmethod
-    def _cta_stops(locations: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _bare_id(raw_id: Any) -> Optional[str]:
+        raw = str(raw_id or "")
+        if not raw.startswith(TRANSITOUS_PREFIX):
+            return None
+        return raw[len(TRANSITOUS_PREFIX):] or None
+
+    @staticmethod
+    def _label(name: str, bare: str, description: Optional[str]) -> str:
+        """``Lawrence & Western (Westbound, Northeast Corner) #3794``.
+
+        GTFS descriptions repeat the stop name first; only the rest is kept.
+        """
+        detail = str(description or "").strip()
+        if detail.lower().startswith(name.lower()):
+            detail = detail[len(name):].lstrip(" ,-")
+        label = f"{name} ({detail})" if detail else name
+        return f"{label} #{bare}"
+
+    @staticmethod
+    def _result(bare: str, label: str) -> Dict[str, Any]:
+        kind = stop_kind(bare)
+        return {
+            "id": f"{kind}:{bare}",
+            "name": label,
+            "place": "Chicago",
+            "area_type": "stop",
+            "transport_modes": [TRANSPORT_TYPE_MAPPING[kind]],
+        }
+
+    @classmethod
+    def _cta_stops(cls, locations: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Geocoder hits that are CTA stops, as plain ``{bare, name, lat, lon}``."""
         results: List[Dict[str, Any]] = []
         seen = set()
         for loc in locations:
-            raw_id = str(loc.get("id") or "")
-            if not raw_id.startswith(TRANSITOUS_PREFIX):
-                continue
-            bare = raw_id[len(TRANSITOUS_PREFIX):]
+            bare = cls._bare_id(loc.get("id"))
             if not bare or bare in seen:
                 continue
             seen.add(bare)
-            kind = stop_kind(bare)
-            results.append(
-                {
-                    "id": f"{kind}:{bare}",
-                    "name": loc.get("name") or bare,
-                    "place": "Chicago",
-                    "area_type": "stop",
-                    "transport_modes": [TRANSPORT_TYPE_MAPPING[kind]],
-                }
-            )
+            results.append({"bare": bare, "name": loc.get("name") or bare, "lat": loc.get("lat"), "lon": loc.get("lon")})
+        return results
+
+    async def _stops_around(self, lat: Any, lon: Any) -> List[Dict[str, Any]]:
+        """CTA stops (with GTFS descriptions) in a small box around a point."""
+        try:
+            lat_f, lon_f = float(lat), float(lon)
+        except (TypeError, ValueError):
+            return []
+        r = SIBLING_RADIUS_DEG
+        url = (
+            f"{TRANSITOUS_API_BASE}/v1/map/stops"
+            f"?min={lat_f - r:.6f},{lon_f - r:.6f}&max={lat_f + r:.6f},{lon_f + r:.6f}"
+        )
+        try:
+            data = await self._request("get", url, headers={"User-Agent": USER_AGENT}, timeout=10)
+        except Exception as err:  # noqa: BLE001 - the plain hit is still useful
+            _LOGGER.debug("%s: nearby stop lookup failed: %s", PROVIDER_NAME, err)
+            return []
+        if not isinstance(data, list):
+            return []
+        return [s for s in data if isinstance(s, dict) and self._bare_id(s.get("stopId"))]
+
+    async def _lookup_id(self, bare: str) -> List[Dict[str, Any]]:
+        """Resolve a stop id typed into the search (issue #118)."""
+        url = f"{TRANSITOUS_API_BASE}/v1/stoptimes?stopId={quote(TRANSITOUS_PREFIX + bare, safe='')}&n=1"
+        try:
+            data = await self._request("get", url, headers={"User-Agent": USER_AGENT}, timeout=10)
+        except Exception as err:  # noqa: BLE001 - fall back to a name search
+            _LOGGER.debug("%s: stop id lookup for %s failed: %s", PROVIDER_NAME, bare, err)
+            return []
+        place = data.get("place") if isinstance(data, dict) else None
+        if not isinstance(place, dict) or self._bare_id(place.get("stopId")) != bare:
+            return []
+        name = place.get("name") or bare
+        return [self._result(bare, self._label(name, bare, place.get("description")))]
+
+    async def _expand(self, hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Label each hit and add same-named stops next to it right after it."""
+        results: List[Dict[str, Any]] = []
+        seen: set = set()
+        for index, hit in enumerate(hits):
+            if hit["bare"] in seen:
+                continue
+            nearby = await self._stops_around(hit["lat"], hit["lon"]) if index < MAX_SIBLING_LOOKUPS else []
+            by_id = {self._bare_id(s.get("stopId")): s for s in nearby}
+            own = by_id.get(hit["bare"], {})
+            group = [(hit["bare"], hit["name"], own.get("description"))]
+            for bare, stop in by_id.items():
+                if bare != hit["bare"] and str(stop.get("name") or "").strip().lower() == str(hit["name"]).strip().lower():
+                    group.append((bare, stop.get("name") or hit["name"], stop.get("description")))
+            for bare, name, description in group:
+                if bare in seen:
+                    continue
+                seen.add(bare)
+                results.append(self._result(bare, self._label(name, bare, description)))
         return results
 
     async def search_stops(self, search_term: str) -> List[Dict[str, Any]]:
-        term = (search_term or "").strip()
+        term = (search_term or "").strip().lstrip("#").strip()
         if not term:
             return []
-        results = self._cta_stops(await self._geocode(term))
-        if not results and "chicago" not in term.lower():
+        if term.isdigit():
+            found = await self._lookup_id(term)
+            if found:
+                return found
+        hits = self._cta_stops(await self._geocode(term))
+        if not hits and "chicago" not in term.lower():
             # A short or ambiguous term can be crowded out by other cities.
-            results = self._cta_stops(await self._geocode(f"{term}, Chicago"))
-        return results
+            hits = self._cta_stops(await self._geocode(f"{term}, Chicago"))
+        return await self._expand(hits)
 
     # -------------------------------------------------------------- departures
 
