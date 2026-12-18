@@ -2,7 +2,7 @@
 
 from typing import Any, Callable, Dict, Optional
 
-from ..const import PROVIDER_VRR
+from ..const import PROVIDER_VRR, VRR_EFA_BASE
 from .efa_base import EFABaseProvider
 
 
@@ -19,11 +19,11 @@ class VRRProvider(EFABaseProvider):
 
     @property
     def dm_base_url(self) -> str:
-        return "https://openservice.vrr.de/static03/XML_DM_REQUEST"
+        return f"{VRR_EFA_BASE}XML_DM_REQUEST"
 
     @property
     def sf_base_url(self) -> str:
-        return "https://openservice.vrr.de/static03/XML_STOPFINDER_REQUEST"
+        return f"{VRR_EFA_BASE}XML_STOPFINDER_REQUEST"
 
     def get_timezone(self) -> str:
         return "Europe/Berlin"

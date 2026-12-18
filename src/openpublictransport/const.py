@@ -62,7 +62,11 @@ PROVIDER_GOLEMIO = "golemio_cz"
 PROVIDER_CTA_US = "cta_us"
 
 # API base URLs
-API_BASE_URL_VRR = "https://openservice.vrr.de/static03/XML_DM_REQUEST"
+# VRR asked us (issue #123) not to use the production directory static03.
+# /openservice/ is their development directory; a dedicated production
+# directory (https://efa.vrr.de/openpublictransport/) is being set up.
+VRR_EFA_BASE = "https://openservice.vrr.de/openservice/"
+API_BASE_URL_VRR = f"{VRR_EFA_BASE}XML_DM_REQUEST"
 API_BASE_URL_KVV = "https://projekte.kvv-efa.de/sl3-alone/XSLT_DM_REQUEST"
 API_BASE_URL_HVV = "https://hvv.efa.de/efa/XML_DM_REQUEST"
 API_BASE_URL_TRAFIKLAB = "https://realtime-api.trafiklab.se/v1"
