@@ -104,6 +104,12 @@ def _transport_type(line: Dict[str, Any]) -> str:
     return "unknown"
 
 
+GTI_TEXTS = {
+    "de": {"cancelled": "Fahrt fällt aus", "extra": "Verstärkerfahrt"},
+    "en": {"cancelled": "Trip cancelled", "extra": "Additional trip"},
+}
+
+
 class HVVGTIProvider(BaseProvider):
     """HVV via the official Geofox GTI API (real-time)."""
 
@@ -122,6 +128,16 @@ class HVVGTIProvider(BaseProvider):
     def get_timezone(self) -> str:
         return "Europe/Berlin"
 
+    # ── language ─────────────────────────────────────────────────────────────
+
+    def _gti_language(self) -> str:
+        """GTI localizes notices in "de" or "en" (handbook 1.4.2); stop names stay German."""
+        return "en" if str(self.language or "").lower().startswith("en") else "de"
+
+    def _text(self, key: str) -> str:
+        """Notices the library adds itself, in the same language as GTI's own."""
+        return GTI_TEXTS[self._gti_language()][key]
+
     # ── transport ────────────────────────────────────────────────────────────
 
     async def _post(self, method: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -138,7 +154,7 @@ class HVVGTIProvider(BaseProvider):
             )
 
         body = json.dumps(
-            {"version": GTI_API_VERSION, "language": "de", **payload},
+            {"version": GTI_API_VERSION, "language": self._gti_language(), **payload},
             ensure_ascii=False,
             separators=(",", ":"),
         ).encode("utf-8")
@@ -292,9 +308,9 @@ class HVVGTIProvider(BaseProvider):
                 if text:
                     notices.append(str(text).strip())
         if departure.get("cancelled"):
-            notices.append("Fahrt fällt aus")
+            notices.append(self._text("cancelled"))
         if departure.get("extra"):
-            notices.append("Verstärkerfahrt")
+            notices.append(self._text("extra"))
 
         return {
             "line": str(line.get("name") or ""),

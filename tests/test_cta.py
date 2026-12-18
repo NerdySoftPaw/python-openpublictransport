@@ -319,7 +319,7 @@ async def test_search_keeps_only_cta_and_encodes_ids():
     p._request = AsyncMock(return_value=GEOCODE)
     results = await p.search_stops("Clark/Lake")
     assert [r["id"] for r in results] == ["train:40380", "bus:18222", "train:30374"]
-    assert results[0]["name"] == "Clark/Lake"
+    assert results[0]["name"] == "Clark/Lake #40380"
     assert results[0]["transport_modes"] == ["subway"]
     assert results[1]["transport_modes"] == ["bus"]
     url = p._request.call_args.args[1]
@@ -332,6 +332,60 @@ async def test_search_falls_back_to_chicago_suffix():
     results = await p.search_stops("Clark/Lake")
     assert [r["id"] for r in results] == ["train:40380"]
     assert "Chicago" in p._request.call_args.args[1]
+
+
+LAWRENCE_HIT = {"type": "STOP", "id": "us-il-CTA_3756", "name": "Lawrence & Western", "lat": 41.968544, "lon": -87.68915}
+LAWRENCE_AREA = [
+    {"stopId": "us-il-CTA_3794", "name": "Lawrence & Western", "description": "Lawrence & Western, Westbound, Northeast Corner"},
+    {"stopId": "us-il-CTA_3756", "name": "Lawrence & Western", "description": "Lawrence & Western, Eastbound, Southwest Corner"},
+    {"stopId": "us-il-CTA_3755", "name": "Lawrence & Campbell", "description": "Lawrence & Campbell, Eastbound, Southwest Corner"},
+    {"stopId": "us-il-Pace_1", "name": "Lawrence & Western", "description": "not CTA"},
+]
+
+
+async def test_search_adds_same_named_stops_with_direction():
+    """Issue #118: both sides of the street show up and can be told apart."""
+    p = CTAProvider(session=None)
+    p._request = AsyncMock(side_effect=[[LAWRENCE_HIT], LAWRENCE_AREA])
+    results = await p.search_stops("Lawrence & Western")
+    assert [(r["id"], r["name"]) for r in results] == [
+        ("bus:3756", "Lawrence & Western (Eastbound, Southwest Corner) #3756"),
+        ("bus:3794", "Lawrence & Western (Westbound, Northeast Corner) #3794"),
+    ]
+    area_url = p._request.call_args_list[1].args[1]
+    assert "/v1/map/stops?min=41.96" in area_url
+
+
+async def test_search_keeps_hit_when_area_lookup_fails():
+    p = CTAProvider(session=None)
+    p._request = AsyncMock(side_effect=[[LAWRENCE_HIT], ApiResponseError("boom")])
+    results = await p.search_stops("Lawrence & Western")
+    assert [(r["id"], r["name"]) for r in results] == [("bus:3756", "Lawrence & Western #3756")]
+
+
+@pytest.mark.parametrize("term", ["3794", "#3794", " 3794 "])
+async def test_search_by_stop_id(term):
+    p = CTAProvider(session=None)
+    place = {"name": "Lawrence & Western", "stopId": "us-il-CTA_3794", "description": "Lawrence & Western, Westbound, Northeast Corner"}
+    p._request = AsyncMock(return_value={"place": place, "stopTimes": []})
+    results = await p.search_stops(term)
+    assert results == [
+        {
+            "id": "bus:3794",
+            "name": "Lawrence & Western (Westbound, Northeast Corner) #3794",
+            "place": "Chicago",
+            "area_type": "stop",
+            "transport_modes": ["bus"],
+        }
+    ]
+    assert "stopId=us-il-CTA_3794" in p._request.call_args.args[1]
+
+
+async def test_search_unknown_stop_id_falls_back_to_geocoder():
+    p = CTAProvider(session=None)
+    p._request = AsyncMock(side_effect=[ApiError("CTA", 404), [GEOCODE[0]]])
+    results = await p.search_stops("40380")
+    assert [r["id"] for r in results] == ["train:40380"]
 
 
 async def test_search_empty_term():

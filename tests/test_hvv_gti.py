@@ -362,3 +362,39 @@ def test_efa_hvv_provider_is_untouched():
 
     assert isinstance(provider, HVVProvider)
     assert provider.requires_api_key is False
+
+
+# ── language (card#29) ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("language", "expected"), [(None, "de"), ("de", "de"), ("en", "en"), ("en-GB", "en"), ("fr", "de")])
+async def test_request_language_follows_provider_language(language, expected):
+    session = _FakeSession(payload=CHECK_NAME_RESPONSE)
+    provider = _provider(session)
+    provider.language = language
+    await provider.search_stops("Christuskirche")
+
+    assert json.loads(session.calls[0].body.decode("utf-8"))["language"] == expected
+
+
+async def test_own_notices_follow_language():
+    session = _FakeSession(payload=DEPARTURE_LIST_RESPONSE)
+    provider = _provider(session)
+    provider.language = "en"
+    data = await provider.fetch_departures("Master:84902", "", "", 10)
+    s_bahn = next(event for event in data["stopEvents"] if event["line"] == "S1")
+
+    departure = provider.parse_departure(s_bahn, TZ, NOW)
+
+    assert "Trip cancelled" in departure.notices
+    assert "Fahrt fällt aus" not in departure.notices
+
+
+def test_get_provider_sets_language():
+    from openpublictransport.providers import get_provider
+
+    provider = get_provider("hvv_gti", None, api_key="u", api_key_secondary="p", language="en")
+    assert provider.language == "en"
+    assert get_provider("hvv_gti", None).language is None
+    # Providers with their own __init__ signature still work.
+    assert get_provider("rejseplanen", None, language="en").language == "en"
