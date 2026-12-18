@@ -63,8 +63,8 @@ PROVIDER_CTA_US = "cta_us"
 
 # API base URLs
 # VRR asked us (issue #123) not to use the production directory static03.
-# /openservice/ is their development directory; a dedicated production
-# directory (https://efa.vrr.de/openpublictransport/) is being set up.
+# /openservice/ is their development directory, used until a production
+# endpoint for the project is available.
 VRR_EFA_BASE = "https://openservice.vrr.de/openservice/"
 API_BASE_URL_VRR = f"{VRR_EFA_BASE}XML_DM_REQUEST"
 API_BASE_URL_KVV = "https://projekte.kvv-efa.de/sl3-alone/XSLT_DM_REQUEST"
