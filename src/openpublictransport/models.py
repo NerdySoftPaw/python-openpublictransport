@@ -47,6 +47,8 @@ class UnifiedDeparture:
     platform_name: Optional[str] = None
     line_color: Optional[str] = None
     line_text_color: Optional[str] = None
+    # The trip does not run. Only set by providers that report it (OTP REST).
+    cancelled: bool = False
 
     def to_dict(self) -> dict:
         """Convert to dictionary."""
@@ -59,6 +61,7 @@ class UnifiedDeparture:
             "platform": self.platform,
             "transportation_type": self.transportation_type,
             "is_realtime": self.is_realtime,
+            "cancelled": self.cancelled,
             "minutes_until_departure": self.minutes_until_departure,
         }
         if self.description:
