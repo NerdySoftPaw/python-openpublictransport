@@ -240,6 +240,7 @@ class OTPBaseProvider(BaseProvider):
                         "realtimeDeparture": t.get("realtimeDeparture", 0),
                         "departureDelay": t.get("departureDelay", 0),
                         "realtime": t.get("realtime", False),
+                        "realtimeState": t.get("realtimeState", ""),
                         "headsign": t.get("headsign", ""),
                     }
                 )
@@ -273,6 +274,7 @@ class OTPBaseProvider(BaseProvider):
                 platform="",
                 transportation_type=stop.get("transportType", "unknown"),
                 is_realtime=stop.get("realtime", False),
+                cancelled=stop.get("realtimeState") == "CANCELED",
                 minutes_until_departure=minutes_until,
                 departure_time_obj=actual,
                 description=None,
